@@ -120,7 +120,8 @@ function updateSearchUi() {
   dom.searchInput.classList.toggle("is-invalid", !s.valid);
   if (!s.valid && s.error) {
     dom.searchError.hidden = false;
-    dom.searchError.textContent = `Invalid regular expression: ${s.error}`;
+    const msg = s.error.replace(/^Invalid regular expression:\s*/i, "");
+    dom.searchError.textContent = `Invalid regular expression: ${msg}`;
   } else {
     dom.searchError.hidden = true;
     dom.searchError.textContent = "";
