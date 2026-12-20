@@ -22,9 +22,14 @@ A high-performance browser log inspector built with pure Vanilla HTML5, CSS3, ES
 
 **[Overview](#overview)** &nbsp;·&nbsp;
 **[Features](#features)** &nbsp;·&nbsp;
+**[Screenshots](#screenshots)** &nbsp;·&nbsp;
 **[Architecture](#architecture)** &nbsp;·&nbsp;
 **[Run Locally](#run-locally)** &nbsp;·&nbsp;
 **[Technical Q&A](#technical-qa)**
+
+<br>
+
+<img src="./assets/screenshots/01-live-stream.jpg" alt="LogStream 50K live pinned virtualized terminal with 50,070 logs and 60/60 DOM nodes" width="900">
 
 </div>
 
@@ -92,6 +97,39 @@ A high-performance browser log inspector built with pure Vanilla HTML5, CSS3, ES
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/01-live-stream.jpg" alt="Live streaming terminal with 50,070 total logs, 60/60 DOM nodes, and pinned auto-scroll" width="100%">
+      <br><sub><b>1. Live Stream (Pinned)</b> — <code>50,070</code> logs, <code>60 / 60</code> DOM nodes, <code>25/s</code> rate &amp; live sparkline</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/02-autoscroll-paused.jpg" alt="Scrolled upward while live streaming showing Jump to Latest button and active error sparkline" width="100%">
+      <br><sub><b>2. Sticky Auto-Scroll Paused</b> — Scrolled up while live; <b>Jump to Latest ↓</b> shown &amp; active <code>ERR / SEC</code> sparkline</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/03-stream-paused.jpg" alt="Paused stream state showing 0/s rate and Resume Stream button" width="100%">
+      <br><sub><b>3. Stream Paused</b> — <code>PAUSED</code> badge, <code>0/s</code> rate, no records dropped</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/04-filtered-search.jpg" alt="ERROR severity filter with keyword search timeout highlighting and match navigation" width="100%">
+      <br><sub><b>4. Filtered Search &amp; Match Nav</b> — <code>ERROR</code> only (<code>5,073</code>), <code>timeout</code> (<code>8 / 1,032</code>), highlighted row <code>#25</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="./assets/screenshots/05-regex-error.jpg" alt="Regex mode displaying inline validation error for invalid pattern [unclosed" width="75%">
+      <br><sub><b>5. Regex Error Handling (Optional)</b> — Safe inline error banner for invalid pattern <code>[unclosed</code></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -124,7 +162,7 @@ scriptwar-logstream/
 │   ├── virtualizer.js  # Fixed 60-node reusable .log-row pool & zoom-safe layout math
 │   └── sparkline.js    # Native Canvas live ERROR/sec rolling sparkline (DPR + ResizeObserver)
 ├── assets/
-│   └── screenshots/    # Screenshots placeholder
+│   └── screenshots/    # Application screenshots (live, paused auto-scroll, paused stream, filtered search, regex error)
 ├── README.md
 └── .gitignore
 ```
