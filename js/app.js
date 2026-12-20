@@ -92,19 +92,16 @@ function formatNumber(n) {
 function setProgrammaticScroll(targetTop) {
   const maxScroll = virtualizer.getMaxScrollTop();
   const clamped = Math.min(maxScroll, Math.max(0, Math.round(targetTop)));
+  const prevTop = dom.viewport.scrollTop;
+
+  // If already at the exact target position, no scroll event will fire.
+  if (Math.abs(prevTop - clamped) <= 0.5) {
+    return;
+  }
+
   isProgrammaticScroll = true;
   programmaticTargetTop = clamped;
   dom.viewport.scrollTop = clamped;
-
-  // If scrollTop was already at the target, browsers do not fire a scroll event.
-  if (Math.abs(dom.viewport.scrollTop - clamped) <= PROGRAMMATIC_SCROLL_EPSILON_PX) {
-    // Keep flag cleared synchronously when no scroll event will be emitted
-    const actuallyMoved = dom.viewport.scrollTop !== clamped;
-    if (!actuallyMoved) {
-      isProgrammaticScroll = false;
-      programmaticTargetTop = null;
-    }
-  }
 }
 
 function updateAutoScrollUi() {
@@ -217,6 +214,7 @@ function updateStreamUi() {
 
 // Event handlers
 function handleIncomingBatch(batch) {
+  const wasPinned = isPinnedToBottom;
   const { addedCount, addedFilteredPositions, errorCount } = logStore.appendBatch(batch);
   if (addedCount === 0) return;
 
@@ -228,7 +226,7 @@ function handleIncomingBatch(batch) {
   searchController.onRecordsAppended(addedFilteredPositions);
   scheduleRender({
     refreshStats: true,
-    scrollToBottom: isPinnedToBottom
+    scrollToBottom: wasPinned
   });
 }
 
