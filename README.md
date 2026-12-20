@@ -159,6 +159,8 @@ Then open **`http://127.0.0.1:4176`** in any modern browser.
   - `search.js`: plain-text & regex compilation, invalid regex error reporting, zero-length regex guard, filtered-index match navigation & wraparound, incremental append matching.
   - `virtualizer.js`: `computeVirtualLayout()` verified at `600px`, `1200px`, `1800px`, `4000px`, and `10000px` viewport heights — `renderCount <= 60` and `visibleCapacity <= 60` at all zoom levels, accurate bottom alignment, empty (`0`) and small (`7`) datasets.
 
+- **Note:** Automated checks above ran in Node.js (module syntax, DOM IDs, security scan, layout math, and store/search/generator unit tests). Full live-browser verification (zoom-out DOM cap, resize, continuous auto-follow, and 0 Chrome Console errors) should be confirmed in a real browser.
+
 </details>
 
 ---
@@ -209,7 +211,7 @@ On each `render()`, `spacerEl.style.height` is set to `totalHeight`, `windowEl.s
 
 > *"While 25 new logs are coming in every second, how does your code know the difference between me scrolling up and your own auto-scroll? Also, how does 'Next Match' figure out the exact scrollTop when a level filter is turned on?"*
 
-Before any code-driven scroll (`auto-scroll`, `Jump to Latest`, resize, or `Prev`/`Next Match`), `setProgrammaticScroll()` sets `isProgrammaticScroll = true` and `programmaticTargetTop`, while genuine user intent (`wheel`, `touch`, scrollbar `pointerdown`, and `ArrowUp`/`PageUp`/`Home` keys) is tracked separately — so spacer growth, zoom rounding, and auto-follow never falsely unpin `isPinnedToBottom`. For **Next Match**, `searchController` stores match positions as **indices inside `filteredIndices`** (the active severity-filtered list, not the raw 50,000-log array), so `getScrollTopForFilteredIndex()` computes the exact offset with the current `effectiveRowHeight`.
+Before any code-driven scroll (`auto-scroll`, `Jump to Latest`, resize, or `Prev`/`Next Match`), `setProgrammaticScroll()` sets `isProgrammaticScroll = true` and `programmaticTargetTop` (with no `scroll-behavior: smooth` multi-frame lag), while genuine user intent (`wheel`, `touch`, scrollbar `pointerdown`, and `ArrowUp`/`PageUp`/`Home` keys) is tracked separately — so even if a second non-user scroll event fires after `isProgrammaticScroll` resets, spacer growth and zoom rounding still cannot unpin `isPinnedToBottom`. For **Next Match**, `searchController` stores match positions as **indices inside `filteredIndices`** (the active severity-filtered list, not the raw 50,000-log array), so `getScrollTopForFilteredIndex()` computes the exact offset with the current `effectiveRowHeight`.
 
 ```js
 // js/app.js — user scroll intent tracked separately from programmatic scrolls
@@ -230,9 +232,16 @@ function handleViewportScroll() {
   const nearBottom = virtualizer.getMaxScrollTop() - currentTop <= BOTTOM_PIN_THRESHOLD_PX;
   // Only genuine user interaction may pause auto-scroll.
   if (userScrollIntent || isUserPointerScrolling) {
-    isPinnedToBottom = nearBottom;
-    updateAutoScrollUi();
-    if (!isUserPointerScrolling) userScrollIntent = false;
+    if (nearBottom && !isPinnedToBottom) {
+      isPinnedToBottom = true;
+      updateAutoScrollUi();
+    } else if (!nearBottom && isPinnedToBottom) {
+      isPinnedToBottom = false;
+      updateAutoScrollUi();
+    }
+    if (!isUserPointerScrolling) {
+      userScrollIntent = false;
+    }
   } else if (nearBottom && !isPinnedToBottom) {
     isPinnedToBottom = true;
     updateAutoScrollUi();
