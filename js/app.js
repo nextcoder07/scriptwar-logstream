@@ -72,7 +72,8 @@ let isPinnedToBottom = true;
 let isProgrammaticScroll = false;
 let programmaticTargetTop = null;
 let isUserPointerScrolling = false;
-let userScrollIntent = false;
+let userScrollDirection = "none"; // "none" | "up" | "down"
+let lastScrollTop = 0;
 let lastTouchY = null;
 let rafScheduled = false;
 let pendingStatsRefresh = true;
@@ -238,16 +239,18 @@ function pauseAutoScrollForUser() {
 }
 
 function handleViewportWheel(event) {
-  userScrollIntent = true;
   if (event.deltaY < 0) {
+    userScrollDirection = "up";
     pauseAutoScrollForUser();
+  } else if (event.deltaY > 0) {
+    userScrollDirection = "down";
   }
 }
 
 function handleViewportTouchStart(event) {
   if (event.touches.length === 1) {
     lastTouchY = event.touches[0].clientY;
-    userScrollIntent = true;
+    userScrollDirection = "none";
   }
 }
 
@@ -256,15 +259,18 @@ function handleViewportTouchMove(event) {
     const currentY = event.touches[0].clientY;
     // Dragging finger downward scrolls the viewport upward toward older logs
     if (currentY > lastTouchY + 2) {
+      userScrollDirection = "up";
       pauseAutoScrollForUser();
+    } else if (currentY < lastTouchY - 2) {
+      userScrollDirection = "down";
     }
     lastTouchY = currentY;
-    userScrollIntent = true;
   }
 }
 
 function handleViewportTouchEnd() {
   lastTouchY = null;
+  userScrollDirection = "none";
 }
 
 function isPointerOnScrollbar(event) {
@@ -286,47 +292,55 @@ function handleViewportPointerDown(event) {
   // Ordinary clicks and text selection inside log rows must not pause auto-scroll.
   if (event.button === 1 || (event.button === 0 && isPointerOnScrollbar(event))) {
     isUserPointerScrolling = true;
-    userScrollIntent = true;
+    userScrollDirection = "none";
   }
 }
 
 function handleGlobalPointerUp() {
   isUserPointerScrolling = false;
-  userScrollIntent = false;
+  userScrollDirection = "none";
 }
 
 function handleViewportKeydown(event) {
   if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home") {
-    userScrollIntent = true;
+    userScrollDirection = "up";
     pauseAutoScrollForUser();
   } else if (event.key === "ArrowDown" || event.key === "PageDown" || event.key === "End") {
-    userScrollIntent = true;
+    userScrollDirection = "down";
   }
 }
 
 function handleViewportScroll() {
   const currentTop = dom.viewport.scrollTop;
+  const movedUp = currentTop < lastScrollTop - 1;
+  const movedDown = currentTop > lastScrollTop + 1;
+  lastScrollTop = currentTop;
 
-  // Consume application-controlled scrolls (auto-follow, Jump to Latest, resize, match nav)
+  // 1. Consume application-controlled scroll events without EVER repinning
+  //    (so a pending programmatic event arriving after user upward scroll cannot cancel pause).
   if (isProgrammaticScroll) {
     const matchesTarget =
       programmaticTargetTop !== null &&
       Math.abs(currentTop - programmaticTargetTop) <= PROGRAMMATIC_SCROLL_EPSILON_PX;
     isProgrammaticScroll = false;
     programmaticTargetTop = null;
-    if (matchesTarget && !userScrollIntent && !isUserPointerScrolling) {
+    if (matchesTarget) {
       scheduleRender();
       return;
     }
   }
 
   const maxScroll = virtualizer.getMaxScrollTop();
-  const distanceFromBottom = maxScroll - currentTop;
-  const nearBottom = distanceFromBottom <= BOTTOM_PIN_THRESHOLD_PX;
+  const nearBottom = maxScroll - currentTop <= BOTTOM_PIN_THRESHOLD_PX;
 
-  // Only genuine user interaction may pause auto-scroll.
-  // Layout shifts, zoom rounding, and spacer growth never unpin auto-scroll.
-  if (userScrollIntent || isUserPointerScrolling) {
+  // 2. Genuine upward user input always takes priority — never repin on upward intent.
+  if (userScrollDirection === "up" || (isUserPointerScrolling && movedUp)) {
+    if (isPinnedToBottom) {
+      isPinnedToBottom = false;
+      updateAutoScrollUi();
+    }
+  } else if (userScrollDirection === "down" || (isUserPointerScrolling && movedDown)) {
+    // 3. Only restore pinned mode when the user deliberately scrolls back down to the bottom.
     if (nearBottom && !isPinnedToBottom) {
       isPinnedToBottom = true;
       updateAutoScrollUi();
@@ -334,12 +348,10 @@ function handleViewportScroll() {
       isPinnedToBottom = false;
       updateAutoScrollUi();
     }
-    if (!isUserPointerScrolling) {
-      userScrollIntent = false;
-    }
-  } else if (nearBottom && !isPinnedToBottom) {
-    isPinnedToBottom = true;
-    updateAutoScrollUi();
+  }
+
+  if (!isUserPointerScrolling) {
+    userScrollDirection = "none";
   }
 
   scheduleRender();
@@ -357,7 +369,7 @@ function handleToggleStream() {
 }
 
 function handleJumpToLatest() {
-  userScrollIntent = false;
+  userScrollDirection = "none";
   isUserPointerScrolling = false;
   isPinnedToBottom = true;
   virtualizer.render();
@@ -399,7 +411,7 @@ function navigateMatch(direction) {
   if (filteredIndex < 0) return;
 
   // Pause auto-scroll while inspecting a specific match
-  userScrollIntent = false;
+  userScrollDirection = "none";
   isPinnedToBottom = false;
   const targetTop = virtualizer.getScrollTopForFilteredIndex(filteredIndex);
   setProgrammaticScroll(targetTop);
@@ -435,6 +447,7 @@ function handleTeardown() {
   dom.viewport.removeEventListener("touchstart", handleViewportTouchStart);
   dom.viewport.removeEventListener("touchmove", handleViewportTouchMove);
   dom.viewport.removeEventListener("touchend", handleViewportTouchEnd);
+  dom.viewport.removeEventListener("touchcancel", handleViewportTouchEnd);
   dom.viewport.removeEventListener("pointerdown", handleViewportPointerDown);
   dom.viewport.removeEventListener("keydown", handleViewportKeydown);
   window.removeEventListener("pointerup", handleGlobalPointerUp);
@@ -449,6 +462,7 @@ dom.viewport.addEventListener("wheel", handleViewportWheel, { passive: true });
 dom.viewport.addEventListener("touchstart", handleViewportTouchStart, { passive: true });
 dom.viewport.addEventListener("touchmove", handleViewportTouchMove, { passive: true });
 dom.viewport.addEventListener("touchend", handleViewportTouchEnd, { passive: true });
+dom.viewport.addEventListener("touchcancel", handleViewportTouchEnd, { passive: true });
 dom.viewport.addEventListener("pointerdown", handleViewportPointerDown, { passive: true });
 dom.viewport.addEventListener("keydown", handleViewportKeydown);
 window.addEventListener("pointerup", handleGlobalPointerUp);

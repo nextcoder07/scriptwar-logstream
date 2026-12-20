@@ -458,6 +458,7 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   contain: strict;
+  overflow-anchor: none;
 }
 
 .log-spacer {

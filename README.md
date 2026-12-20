@@ -227,24 +227,32 @@ function isPointerOnScrollbar(event) {
   );
 }
 
-// js/app.js — user scroll intent tracked separately from programmatic scrolls
+// js/app.js — directional user scroll intent prevents pending programmatic events from repinning
 function handleViewportScroll() {
   const currentTop = dom.viewport.scrollTop;
+  const movedUp = currentTop < lastScrollTop - 1;
+  const movedDown = currentTop > lastScrollTop + 1;
+  lastScrollTop = currentTop;
+
   if (isProgrammaticScroll) {
     const matchesTarget =
       programmaticTargetTop !== null &&
       Math.abs(currentTop - programmaticTargetTop) <= PROGRAMMATIC_SCROLL_EPSILON_PX;
     isProgrammaticScroll = false;
     programmaticTargetTop = null;
-    if (matchesTarget && !userScrollIntent && !isUserPointerScrolling) {
+    if (matchesTarget) {
       scheduleRender();
       return;
     }
   }
 
   const nearBottom = virtualizer.getMaxScrollTop() - currentTop <= BOTTOM_PIN_THRESHOLD_PX;
-  // Only genuine user interaction may pause auto-scroll.
-  if (userScrollIntent || isUserPointerScrolling) {
+  if (userScrollDirection === "up" || (isUserPointerScrolling && movedUp)) {
+    if (isPinnedToBottom) {
+      isPinnedToBottom = false;
+      updateAutoScrollUi();
+    }
+  } else if (userScrollDirection === "down" || (isUserPointerScrolling && movedDown)) {
     if (nearBottom && !isPinnedToBottom) {
       isPinnedToBottom = true;
       updateAutoScrollUi();
@@ -252,13 +260,9 @@ function handleViewportScroll() {
       isPinnedToBottom = false;
       updateAutoScrollUi();
     }
-    if (!isUserPointerScrolling) {
-      userScrollIntent = false;
-    }
-  } else if (nearBottom && !isPinnedToBottom) {
-    isPinnedToBottom = true;
-    updateAutoScrollUi();
   }
+
+  if (!isUserPointerScrolling) userScrollDirection = "none";
   scheduleRender();
 }
 
