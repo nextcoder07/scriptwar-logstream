@@ -269,14 +269,32 @@ function handleViewportTouchEnd() {
   lastTouchY = null;
 }
 
-function handleViewportPointerDown() {
-  // Captures scrollbar dragging or middle-click autoscroll
-  isUserPointerScrolling = true;
-  userScrollIntent = true;
+function isPointerOnScrollbar(event) {
+  const rect = dom.viewport.getBoundingClientRect();
+  const scrollbarWidth = dom.viewport.offsetWidth - dom.viewport.clientWidth;
+  // Classic scrollbar: exact gutter width.
+  // Overlay scrollbar (width 0): treat only the rightmost 16px edge as scrollbar track.
+  const gutter = scrollbarWidth > 0 ? scrollbarWidth : 16;
+  return (
+    event.clientX >= rect.right - gutter &&
+    event.clientX <= rect.right &&
+    event.clientY >= rect.top &&
+    event.clientY <= rect.bottom
+  );
+}
+
+function handleViewportPointerDown(event) {
+  // Only classify scrollbar-track drags (or middle-click autoscroll) as scrolling.
+  // Ordinary clicks and text selection inside log rows must not pause auto-scroll.
+  if (event.button === 1 || (event.button === 0 && isPointerOnScrollbar(event))) {
+    isUserPointerScrolling = true;
+    userScrollIntent = true;
+  }
 }
 
 function handleGlobalPointerUp() {
   isUserPointerScrolling = false;
+  userScrollIntent = false;
 }
 
 function handleViewportKeydown(event) {

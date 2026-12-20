@@ -211,9 +211,22 @@ On each `render()`, `spacerEl.style.height` is set to `totalHeight`, `windowEl.s
 
 > *"While 25 new logs are coming in every second, how does your code know the difference between me scrolling up and your own auto-scroll? Also, how does 'Next Match' figure out the exact scrollTop when a level filter is turned on?"*
 
-Before any code-driven scroll (`auto-scroll`, `Jump to Latest`, resize, or `Prev`/`Next Match`), `setProgrammaticScroll()` sets `isProgrammaticScroll = true` and `programmaticTargetTop` (with no `scroll-behavior: smooth` multi-frame lag), while genuine user intent (`wheel`, `touch`, scrollbar `pointerdown`, and `ArrowUp`/`PageUp`/`Home` keys) is tracked separately — so even if a second non-user scroll event fires after `isProgrammaticScroll` resets, spacer growth and zoom rounding still cannot unpin `isPinnedToBottom`. For **Next Match**, `searchController` stores match positions as **indices inside `filteredIndices`** (the active severity-filtered list, not the raw 50,000-log array), so `getScrollTopForFilteredIndex()` computes the exact offset with the current `effectiveRowHeight`.
+Before any code-driven scroll (`auto-scroll`, `Jump to Latest`, resize, or `Prev`/`Next Match`), `setProgrammaticScroll()` sets `isProgrammaticScroll = true` and `programmaticTargetTop` (with no `scroll-behavior: smooth` multi-frame lag), while genuine user intent (`wheel`, `touch`, scrollbar-track `pointerdown` checked via `getBoundingClientRect()`, and `ArrowUp`/`PageUp`/`Home` keys) is tracked separately — so clicking/selecting log text, spacer growth, and zoom rounding cannot unpin `isPinnedToBottom`. For **Next Match**, `searchController` stores match positions as **indices inside `filteredIndices`** (the active severity-filtered list, not the raw 50,000-log array), so `getScrollTopForFilteredIndex()` computes the exact offset with the current `effectiveRowHeight`.
 
 ```js
+// js/app.js — viewport-relative scrollbar hit-test (not child-relative offsetX)
+function isPointerOnScrollbar(event) {
+  const rect = dom.viewport.getBoundingClientRect();
+  const scrollbarWidth = dom.viewport.offsetWidth - dom.viewport.clientWidth;
+  const gutter = scrollbarWidth > 0 ? scrollbarWidth : 16;
+  return (
+    event.clientX >= rect.right - gutter &&
+    event.clientX <= rect.right &&
+    event.clientY >= rect.top &&
+    event.clientY <= rect.bottom
+  );
+}
+
 // js/app.js — user scroll intent tracked separately from programmatic scrolls
 function handleViewportScroll() {
   const currentTop = dom.viewport.scrollTop;
