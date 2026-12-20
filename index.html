@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LogStream 50K — Zero-Jank Virtualized Terminal</title>
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">&gt;_</span>
+        <div>
+          <h1 class="brand-title">LOGSTREAM <span class="brand-tag">50K</span></h1>
+          <p class="brand-subtitle">Virtualized Server Log Terminal</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="sparkline-box" title="Live incoming ERROR records per second (last 60s)">
+          <div class="sparkline-meta">
+            <span class="sparkline-label">ERR / SEC</span>
+            <output id="err-rate-value" class="sparkline-value">0</output>
+          </div>
+          <canvas id="error-sparkline" class="sparkline-canvas" width="160" height="34" aria-label="Live error rate sparkline"></canvas>
+        </div>
+
+        <div id="stream-badge" class="stream-badge is-live" role="status" aria-live="polite">
+          <span class="stream-dot" aria-hidden="true"></span>
+          <span id="stream-badge-text">LIVE · 25/s</span>
+        </div>
+
+        <button id="btn-toggle-stream" type="button" class="btn btn-primary">
+          Pause Stream
+        </button>
+      </div>
+    </header>
+
+    <!-- Live Stats Strip -->
+    <section class="stats-bar" aria-label="Live log statistics">
+      <div class="stat-cell">
+        <span class="stat-label">Total Logs</span>
+        <output id="stat-total" class="stat-value">0</output>
+      </div>
+      <div class="stat-cell">
+        <span class="stat-label">Filtered</span>
+        <output id="stat-filtered" class="stat-value">0</output>
+      </div>
+      <div class="stat-cell">
+        <span class="stat-label">DOM Nodes</span>
+        <output id="stat-dom" class="stat-value is-safe">0 / 60</output>
+      </div>
+      <div class="stat-cell">
+        <span class="stat-label">Stream Rate</span>
+        <output id="stat-rate" class="stat-value">25/s</output>
+      </div>
+      <div class="stat-cell">
+        <span class="stat-label">Matches</span>
+        <output id="stat-matches" class="stat-value">0</output>
+      </div>
+    </section>
+
+    <!-- Controls Toolbar -->
+    <section class="toolbar" aria-label="Log filters and search controls">
+      <div class="filter-group" role="group" aria-label="Filter by severity level">
+        <button type="button" class="filter-chip is-active chip-INFO" data-level="INFO" aria-pressed="true">
+          <span class="chip-dot" aria-hidden="true"></span>INFO
+          <span id="count-INFO" class="chip-count">0</span>
+        </button>
+        <button type="button" class="filter-chip is-active chip-WARN" data-level="WARN" aria-pressed="true">
+          <span class="chip-dot" aria-hidden="true"></span>WARN
+          <span id="count-WARN" class="chip-count">0</span>
+        </button>
+        <button type="button" class="filter-chip is-active chip-ERROR" data-level="ERROR" aria-pressed="true">
+          <span class="chip-dot" aria-hidden="true"></span>ERROR
+          <span id="count-ERROR" class="chip-count">0</span>
+        </button>
+        <button type="button" class="filter-chip is-active chip-DEBUG" data-level="DEBUG" aria-pressed="true">
+          <span class="chip-dot" aria-hidden="true"></span>DEBUG
+          <span id="count-DEBUG" class="chip-count">0</span>
+        </button>
+      </div>
+
+      <div class="search-group">
+        <label class="sr-only" for="search-input">Search logs</label>
+        <input
+          id="search-input"
+          class="search-input"
+          type="search"
+          placeholder="Search logs (e.g. timeout or ECONNRESET)"
+          autocomplete="off"
+          spellcheck="false"
+        >
+
+        <label class="sr-only" for="search-mode">Search mode</label>
+        <select id="search-mode" class="search-mode" aria-label="Search mode">
+          <option value="text">Text</option>
+          <option value="regex">Regex</option>
+        </select>
+
+        <button id="btn-prev-match" type="button" class="btn btn-secondary" disabled title="Previous match (Shift+Enter)">
+          Prev
+        </button>
+        <button id="btn-next-match" type="button" class="btn btn-secondary" disabled title="Next match (Enter)">
+          Next
+        </button>
+      </div>
+    </section>
+
+    <div id="search-error" class="search-error" role="alert" hidden></div>
+
+    <!-- Virtualized Terminal -->
+    <main class="terminal-frame" aria-label="Virtualized log terminal">
+      <div class="terminal-cols" aria-hidden="true">
+        <span class="col-idx">#</span>
+        <span class="col-time">TIMESTAMP</span>
+        <span class="col-level">LEVEL</span>
+        <span class="col-msg">MESSAGE</span>
+      </div>
+
+      <div id="log-viewport" class="log-viewport" role="region" aria-label="Log stream output" tabindex="0">
+        <div id="log-spacer" class="log-spacer">
+          <div id="log-window" class="log-window" role="table" aria-label="Filtered log rows"></div>
+        </div>
+      </div>
+
+      <div id="empty-state" class="empty-state" hidden>
+        No log records match the active severity filters.
+      </div>
+
+      <button id="btn-jump-latest" type="button" class="jump-latest-btn" hidden>
+        Jump to Latest ↓
+      </button>
+    </main>
+
+    <!-- Footer Status Bar -->
+    <footer class="app-footer">
+      <span id="footer-stream">Stream: active (fallback generator)</span>
+      <span id="footer-filters">Filters: INFO, WARN, ERROR, DEBUG</span>
+      <span id="footer-autoscroll" class="footer-pin is-pinned">Auto-scroll: PINNED</span>
+    </footer>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

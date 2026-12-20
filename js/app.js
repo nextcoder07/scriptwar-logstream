@@ -1,0 +1,396 @@
+/**
+ * LogStream 50K — Application controller.
+ * Wires the swappable `generator.js` stream into the log store, search engine,
+ * fixed-pool virtualizer, live Canvas error sparkline, and sticky auto-scroll.
+ */
+
+import { createLogGenerator, INITIAL_LOG_COUNT, STREAM_RATE_PER_SEC } from "../generator.js";
+import { createLogStore, VALID_LEVELS } from "./logs.js";
+import { createSearchController } from "./search.js";
+import { createVirtualizer } from "./virtualizer.js";
+import { createErrorSparkline } from "./sparkline.js";
+
+const BOTTOM_PIN_THRESHOLD_PX = 28;
+const PROGRAMMATIC_SCROLL_EPSILON_PX = 2;
+
+const dom = {
+  viewport: document.getElementById("log-viewport"),
+  spacer: document.getElementById("log-spacer"),
+  window: document.getElementById("log-window"),
+  emptyState: document.getElementById("empty-state"),
+  btnJumpLatest: document.getElementById("btn-jump-latest"),
+  btnToggleStream: document.getElementById("btn-toggle-stream"),
+  streamBadge: document.getElementById("stream-badge"),
+  streamBadgeText: document.getElementById("stream-badge-text"),
+  statTotal: document.getElementById("stat-total"),
+  statFiltered: document.getElementById("stat-filtered"),
+  statDom: document.getElementById("stat-dom"),
+  statRate: document.getElementById("stat-rate"),
+  statMatches: document.getElementById("stat-matches"),
+  searchInput: document.getElementById("search-input"),
+  searchMode: document.getElementById("search-mode"),
+  searchError: document.getElementById("search-error"),
+  btnPrevMatch: document.getElementById("btn-prev-match"),
+  btnNextMatch: document.getElementById("btn-next-match"),
+  filterChips: Array.from(document.querySelectorAll(".filter-chip")),
+  levelCounts: {
+    INFO: document.getElementById("count-INFO"),
+    WARN: document.getElementById("count-WARN"),
+    ERROR: document.getElementById("count-ERROR"),
+    DEBUG: document.getElementById("count-DEBUG")
+  },
+  sparklineCanvas: document.getElementById("error-sparkline"),
+  errRateValue: document.getElementById("err-rate-value"),
+  footerStream: document.getElementById("footer-stream"),
+  footerFilters: document.getElementById("footer-filters"),
+  footerAutoscroll: document.getElementById("footer-autoscroll")
+};
+
+// Core modules
+const generator = createLogGenerator({
+  initialCount: INITIAL_LOG_COUNT,
+  ratePerSecond: STREAM_RATE_PER_SEC
+});
+const logStore = createLogStore();
+const searchController = createSearchController(logStore);
+const virtualizer = createVirtualizer({
+  viewportEl: dom.viewport,
+  spacerEl: dom.spacer,
+  windowEl: dom.window,
+  logStore,
+  searchController
+});
+const sparkline = createErrorSparkline(dom.sparklineCanvas, {
+  bucketCount: 60,
+  bucketMs: 1000,
+  redrawMs: 500
+});
+
+// UI & scroll coordination state
+let isPaused = false;
+let isPinnedToBottom = true;
+let isProgrammaticScroll = false;
+let programmaticTargetTop = null;
+let rafScheduled = false;
+let pendingStatsRefresh = true;
+let pendingJumpToBottom = false;
+
+// Measured live stream rate (rolling 1s window)
+let recentIngestCount = 0;
+let measuredRate = STREAM_RATE_PER_SEC;
+let rateTimerId = null;
+let unsubscribeStream = null;
+let viewportResizeObserver = null;
+
+function formatNumber(n) {
+  return n.toLocaleString("en-US");
+}
+
+function setProgrammaticScroll(targetTop) {
+  const maxScroll = virtualizer.getMaxScrollTop();
+  const clamped = Math.min(maxScroll, Math.max(0, Math.round(targetTop)));
+  isProgrammaticScroll = true;
+  programmaticTargetTop = clamped;
+  dom.viewport.scrollTop = clamped;
+
+  // If scrollTop was already at the target, browsers do not fire a scroll event.
+  if (Math.abs(dom.viewport.scrollTop - clamped) <= PROGRAMMATIC_SCROLL_EPSILON_PX) {
+    // Keep flag cleared synchronously when no scroll event will be emitted
+    const actuallyMoved = dom.viewport.scrollTop !== clamped;
+    if (!actuallyMoved) {
+      isProgrammaticScroll = false;
+      programmaticTargetTop = null;
+    }
+  }
+}
+
+function updateAutoScrollUi() {
+  dom.btnJumpLatest.hidden = isPinnedToBottom;
+  dom.footerAutoscroll.textContent = isPinnedToBottom
+    ? "Auto-scroll: PINNED"
+    : "Auto-scroll: PAUSED (scrolled up)";
+  dom.footerAutoscroll.classList.toggle("is-pinned", isPinnedToBottom);
+  dom.footerAutoscroll.classList.toggle("is-unpinned", !isPinnedToBottom);
+}
+
+function updateSearchUi() {
+  const s = searchController.getState();
+
+  dom.searchInput.classList.toggle("is-invalid", !s.valid);
+  if (!s.valid && s.error) {
+    dom.searchError.hidden = false;
+    dom.searchError.textContent = `Invalid regular expression: ${s.error}`;
+  } else {
+    dom.searchError.hidden = true;
+    dom.searchError.textContent = "";
+  }
+
+  const hasMatches = s.active && s.valid && s.matchCount > 0;
+  dom.btnPrevMatch.disabled = !hasMatches;
+  dom.btnNextMatch.disabled = !hasMatches;
+
+  if (!s.active) {
+    dom.statMatches.textContent = "0";
+  } else if (!s.valid) {
+    dom.statMatches.textContent = "ERR";
+  } else if (s.matchCount === 0) {
+    dom.statMatches.textContent = "0";
+  } else {
+    dom.statMatches.textContent = `${formatNumber(s.activeCursor + 1)} / ${formatNumber(s.matchCount)}`;
+  }
+}
+
+function updateStatsUi() {
+  const total = logStore.getTotalCount();
+  const filtered = logStore.getFilteredCount();
+  const counts = logStore.getCounts();
+  const domNodes = virtualizer.getDomNodeCount();
+
+  dom.statTotal.textContent = formatNumber(total);
+  dom.statFiltered.textContent = formatNumber(filtered);
+  dom.statDom.textContent = `${domNodes} / ${virtualizer.MAX_DOM_ROWS}`;
+  dom.statRate.textContent = isPaused ? "0/s" : `${measuredRate}/s`;
+  dom.errRateValue.textContent = String(sparkline.getLatestRate());
+
+  for (const level of VALID_LEVELS) {
+    dom.levelCounts[level].textContent = formatNumber(counts[level]);
+  }
+
+  dom.emptyState.hidden = filtered > 0;
+  const activeLevels = logStore.getActiveLevels();
+  dom.footerFilters.textContent =
+    activeLevels.length > 0
+      ? `Filters: ${activeLevels.join(", ")}`
+      : "Filters: NONE";
+
+  updateSearchUi();
+  updateAutoScrollUi();
+}
+
+function scheduleRender({ refreshStats = false, scrollToBottom = false } = {}) {
+  if (refreshStats) pendingStatsRefresh = true;
+  if (scrollToBottom) pendingJumpToBottom = true;
+
+  if (rafScheduled) return;
+  rafScheduled = true;
+
+  window.requestAnimationFrame(() => {
+    rafScheduled = false;
+
+    if (pendingJumpToBottom && isPinnedToBottom) {
+      pendingJumpToBottom = false;
+      const maxTop = virtualizer.getMaxScrollTop();
+      setProgrammaticScroll(maxTop);
+    } else {
+      pendingJumpToBottom = false;
+    }
+
+    virtualizer.render();
+
+    if (pendingStatsRefresh) {
+      pendingStatsRefresh = false;
+      updateStatsUi();
+    }
+  });
+}
+
+function updateStreamUi() {
+  dom.streamBadge.classList.toggle("is-live", !isPaused);
+  dom.streamBadge.classList.toggle("is-paused", isPaused);
+  dom.streamBadgeText.textContent = isPaused ? "PAUSED" : `LIVE · ${measuredRate}/s`;
+
+  dom.btnToggleStream.textContent = isPaused ? "Resume Stream" : "Pause Stream";
+  dom.btnToggleStream.classList.toggle("is-paused", isPaused);
+  dom.footerStream.textContent = isPaused
+    ? "Stream: paused (no records dropped)"
+    : "Stream: active (fallback generator)";
+  dom.statRate.textContent = isPaused ? "0/s" : `${measuredRate}/s`;
+}
+
+// Event handlers
+function handleIncomingBatch(batch) {
+  const { addedCount, addedFilteredPositions, errorCount } = logStore.appendBatch(batch);
+  if (addedCount === 0) return;
+
+  recentIngestCount += addedCount;
+  if (errorCount > 0) {
+    sparkline.recordErrors(errorCount, Date.now());
+  }
+
+  searchController.onRecordsAppended(addedFilteredPositions);
+  scheduleRender({
+    refreshStats: true,
+    scrollToBottom: isPinnedToBottom
+  });
+}
+
+function handleViewportScroll() {
+  const currentTop = dom.viewport.scrollTop;
+
+  // Distinguish programmatic scrolls (auto-scroll, Jump to Latest, Next/Prev match)
+  // from genuine user scrolls without relying on fragile timeouts.
+  if (isProgrammaticScroll) {
+    const matchesTarget =
+      programmaticTargetTop !== null &&
+      Math.abs(currentTop - programmaticTargetTop) <= PROGRAMMATIC_SCROLL_EPSILON_PX;
+    isProgrammaticScroll = false;
+    programmaticTargetTop = null;
+    if (matchesTarget) {
+      scheduleRender();
+      return;
+    }
+  }
+
+  const maxScroll = virtualizer.getMaxScrollTop();
+  const distanceFromBottom = maxScroll - currentTop;
+  const nextPinned = distanceFromBottom <= BOTTOM_PIN_THRESHOLD_PX;
+
+  if (nextPinned !== isPinnedToBottom) {
+    isPinnedToBottom = nextPinned;
+    updateAutoScrollUi();
+  }
+
+  scheduleRender();
+}
+
+function handleToggleStream() {
+  isPaused = !isPaused;
+  if (isPaused) {
+    generator.pause();
+    recentIngestCount = 0;
+  } else {
+    generator.resume();
+  }
+  updateStreamUi();
+}
+
+function handleJumpToLatest() {
+  isPinnedToBottom = true;
+  const maxTop = virtualizer.getMaxScrollTop();
+  setProgrammaticScroll(maxTop);
+  updateAutoScrollUi();
+  scheduleRender({ refreshStats: true });
+}
+
+function handleFilterClick(event) {
+  const btn = event.currentTarget;
+  const level = btn.dataset.level;
+  const active = logStore.toggleLevel(level);
+  btn.classList.toggle("is-active", active);
+  btn.setAttribute("aria-pressed", String(active));
+
+  searchController.onFilterChanged();
+
+  if (isPinnedToBottom) {
+    setProgrammaticScroll(virtualizer.getMaxScrollTop());
+  } else {
+    setProgrammaticScroll(Math.min(dom.viewport.scrollTop, virtualizer.getMaxScrollTop()));
+  }
+
+  scheduleRender({ refreshStats: true });
+}
+
+function applySearch() {
+  searchController.setQuery(dom.searchInput.value, dom.searchMode.value);
+  updateSearchUi();
+  scheduleRender({ refreshStats: true });
+}
+
+function navigateMatch(direction) {
+  const filteredIndex =
+    direction === "next"
+      ? searchController.nextMatch()
+      : searchController.prevMatch();
+
+  if (filteredIndex < 0) return;
+
+  // Pause auto-scroll while inspecting a specific match
+  isPinnedToBottom = false;
+  const targetTop = virtualizer.getScrollTopForFilteredIndex(filteredIndex);
+  setProgrammaticScroll(targetTop);
+  updateAutoScrollUi();
+  updateSearchUi();
+  scheduleRender({ refreshStats: true });
+}
+
+function handleSearchKeydown(event) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    navigateMatch(event.shiftKey ? "prev" : "next");
+  }
+}
+
+function handleTeardown() {
+  if (unsubscribeStream) {
+    unsubscribeStream();
+    unsubscribeStream = null;
+  }
+  generator.stop();
+  sparkline.stop();
+  if (rateTimerId !== null) {
+    window.clearInterval(rateTimerId);
+    rateTimerId = null;
+  }
+  if (viewportResizeObserver) {
+    viewportResizeObserver.disconnect();
+    viewportResizeObserver = null;
+  }
+}
+
+// Wire listeners
+dom.viewport.addEventListener("scroll", handleViewportScroll, { passive: true });
+dom.btnToggleStream.addEventListener("click", handleToggleStream);
+dom.btnJumpLatest.addEventListener("click", handleJumpToLatest);
+dom.searchInput.addEventListener("input", applySearch);
+dom.searchInput.addEventListener("keydown", handleSearchKeydown);
+dom.searchMode.addEventListener("change", applySearch);
+dom.btnPrevMatch.addEventListener("click", () => navigateMatch("prev"));
+dom.btnNextMatch.addEventListener("click", () => navigateMatch("next"));
+for (const chip of dom.filterChips) {
+  chip.addEventListener("click", handleFilterClick);
+}
+window.addEventListener("beforeunload", handleTeardown);
+
+if (typeof ResizeObserver === "function") {
+  viewportResizeObserver = new ResizeObserver(() => {
+    scheduleRender({
+      refreshStats: true,
+      scrollToBottom: isPinnedToBottom
+    });
+  });
+  viewportResizeObserver.observe(dom.viewport);
+} else {
+  window.addEventListener("resize", () => {
+    scheduleRender({ refreshStats: true, scrollToBottom: isPinnedToBottom });
+  });
+}
+
+// Load 50,000 initial records and pin to bottom
+const initialRecords = generator.generateInitial(INITIAL_LOG_COUNT);
+const initialInfo = logStore.appendBatch(initialRecords);
+if (initialInfo.errorCount > 0) {
+  // Seed sparkline with recent tail error slice only (keeps live rate realistic)
+  sparkline.recordErrors(0, Date.now());
+}
+
+virtualizer.render();
+setProgrammaticScroll(virtualizer.getMaxScrollTop());
+virtualizer.render();
+updateStatsUi();
+updateStreamUi();
+
+// Start sparkline & live stream (single subscription)
+sparkline.start();
+unsubscribeStream = generator.subscribe(handleIncomingBatch);
+generator.start();
+
+// Refresh measured stream rate once per second
+rateTimerId = window.setInterval(() => {
+  measuredRate = isPaused ? 0 : recentIngestCount;
+  recentIngestCount = 0;
+  dom.statRate.textContent = `${measuredRate}/s`;
+  dom.errRateValue.textContent = String(sparkline.getLatestRate());
+  if (!isPaused) {
+    dom.streamBadgeText.textContent = `LIVE · ${measuredRate}/s`;
+  }
+}, 1000);
