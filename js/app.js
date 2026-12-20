@@ -71,6 +71,9 @@ let isPaused = false;
 let isPinnedToBottom = true;
 let isProgrammaticScroll = false;
 let programmaticTargetTop = null;
+let isUserPointerScrolling = false;
+let userScrollIntent = false;
+let lastTouchY = null;
 let rafScheduled = false;
 let pendingStatsRefresh = true;
 let pendingJumpToBottom = false;
@@ -177,15 +180,20 @@ function scheduleRender({ refreshStats = false, scrollToBottom = false } = {}) {
   window.requestAnimationFrame(() => {
     rafScheduled = false;
 
+    // Render first so spacerEl.style.height reflects the latest filtered count
+    // BEFORE pinning scrollTop to the true new bottom (prevents stale maxScrollTop).
+    virtualizer.render();
+
     if (pendingJumpToBottom && isPinnedToBottom) {
       pendingJumpToBottom = false;
       const maxTop = virtualizer.getMaxScrollTop();
-      setProgrammaticScroll(maxTop);
+      if (Math.abs(dom.viewport.scrollTop - maxTop) > 1) {
+        setProgrammaticScroll(maxTop);
+        virtualizer.render();
+      }
     } else {
       pendingJumpToBottom = false;
     }
-
-    virtualizer.render();
 
     if (pendingStatsRefresh) {
       pendingStatsRefresh = false;
@@ -224,18 +232,73 @@ function handleIncomingBatch(batch) {
   });
 }
 
+function pauseAutoScrollForUser() {
+  if (isPinnedToBottom) {
+    isPinnedToBottom = false;
+    updateAutoScrollUi();
+  }
+}
+
+function handleViewportWheel(event) {
+  userScrollIntent = true;
+  if (event.deltaY < 0) {
+    pauseAutoScrollForUser();
+  }
+}
+
+function handleViewportTouchStart(event) {
+  if (event.touches.length === 1) {
+    lastTouchY = event.touches[0].clientY;
+    userScrollIntent = true;
+  }
+}
+
+function handleViewportTouchMove(event) {
+  if (event.touches.length === 1 && lastTouchY !== null) {
+    const currentY = event.touches[0].clientY;
+    // Dragging finger downward scrolls the viewport upward toward older logs
+    if (currentY > lastTouchY + 2) {
+      pauseAutoScrollForUser();
+    }
+    lastTouchY = currentY;
+    userScrollIntent = true;
+  }
+}
+
+function handleViewportTouchEnd() {
+  lastTouchY = null;
+}
+
+function handleViewportPointerDown() {
+  // Captures scrollbar dragging or middle-click autoscroll
+  isUserPointerScrolling = true;
+  userScrollIntent = true;
+}
+
+function handleGlobalPointerUp() {
+  isUserPointerScrolling = false;
+}
+
+function handleViewportKeydown(event) {
+  if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home") {
+    userScrollIntent = true;
+    pauseAutoScrollForUser();
+  } else if (event.key === "ArrowDown" || event.key === "PageDown" || event.key === "End") {
+    userScrollIntent = true;
+  }
+}
+
 function handleViewportScroll() {
   const currentTop = dom.viewport.scrollTop;
 
-  // Distinguish programmatic scrolls (auto-scroll, Jump to Latest, Next/Prev match)
-  // from genuine user scrolls without relying on fragile timeouts.
+  // Consume application-controlled scrolls (auto-follow, Jump to Latest, resize, match nav)
   if (isProgrammaticScroll) {
     const matchesTarget =
       programmaticTargetTop !== null &&
       Math.abs(currentTop - programmaticTargetTop) <= PROGRAMMATIC_SCROLL_EPSILON_PX;
     isProgrammaticScroll = false;
     programmaticTargetTop = null;
-    if (matchesTarget) {
+    if (matchesTarget && !userScrollIntent && !isUserPointerScrolling) {
       scheduleRender();
       return;
     }
@@ -243,10 +306,23 @@ function handleViewportScroll() {
 
   const maxScroll = virtualizer.getMaxScrollTop();
   const distanceFromBottom = maxScroll - currentTop;
-  const nextPinned = distanceFromBottom <= BOTTOM_PIN_THRESHOLD_PX;
+  const nearBottom = distanceFromBottom <= BOTTOM_PIN_THRESHOLD_PX;
 
-  if (nextPinned !== isPinnedToBottom) {
-    isPinnedToBottom = nextPinned;
+  // Only genuine user interaction may pause auto-scroll.
+  // Layout shifts, zoom rounding, and spacer growth never unpin auto-scroll.
+  if (userScrollIntent || isUserPointerScrolling) {
+    if (nearBottom && !isPinnedToBottom) {
+      isPinnedToBottom = true;
+      updateAutoScrollUi();
+    } else if (!nearBottom && isPinnedToBottom) {
+      isPinnedToBottom = false;
+      updateAutoScrollUi();
+    }
+    if (!isUserPointerScrolling) {
+      userScrollIntent = false;
+    }
+  } else if (nearBottom && !isPinnedToBottom) {
+    isPinnedToBottom = true;
     updateAutoScrollUi();
   }
 
@@ -265,9 +341,11 @@ function handleToggleStream() {
 }
 
 function handleJumpToLatest() {
+  userScrollIntent = false;
+  isUserPointerScrolling = false;
   isPinnedToBottom = true;
-  const maxTop = virtualizer.getMaxScrollTop();
-  setProgrammaticScroll(maxTop);
+  virtualizer.render();
+  setProgrammaticScroll(virtualizer.getMaxScrollTop());
   updateAutoScrollUi();
   scheduleRender({ refreshStats: true });
 }
@@ -305,6 +383,7 @@ function navigateMatch(direction) {
   if (filteredIndex < 0) return;
 
   // Pause auto-scroll while inspecting a specific match
+  userScrollIntent = false;
   isPinnedToBottom = false;
   const targetTop = virtualizer.getScrollTopForFilteredIndex(filteredIndex);
   setProgrammaticScroll(targetTop);
@@ -335,10 +414,30 @@ function handleTeardown() {
     viewportResizeObserver.disconnect();
     viewportResizeObserver = null;
   }
+  dom.viewport.removeEventListener("scroll", handleViewportScroll);
+  dom.viewport.removeEventListener("wheel", handleViewportWheel);
+  dom.viewport.removeEventListener("touchstart", handleViewportTouchStart);
+  dom.viewport.removeEventListener("touchmove", handleViewportTouchMove);
+  dom.viewport.removeEventListener("touchend", handleViewportTouchEnd);
+  dom.viewport.removeEventListener("pointerdown", handleViewportPointerDown);
+  dom.viewport.removeEventListener("keydown", handleViewportKeydown);
+  window.removeEventListener("pointerup", handleGlobalPointerUp);
+  window.removeEventListener("pointercancel", handleGlobalPointerUp);
+  window.removeEventListener("blur", handleGlobalPointerUp);
+  window.removeEventListener("beforeunload", handleTeardown);
 }
 
 // Wire listeners
 dom.viewport.addEventListener("scroll", handleViewportScroll, { passive: true });
+dom.viewport.addEventListener("wheel", handleViewportWheel, { passive: true });
+dom.viewport.addEventListener("touchstart", handleViewportTouchStart, { passive: true });
+dom.viewport.addEventListener("touchmove", handleViewportTouchMove, { passive: true });
+dom.viewport.addEventListener("touchend", handleViewportTouchEnd, { passive: true });
+dom.viewport.addEventListener("pointerdown", handleViewportPointerDown, { passive: true });
+dom.viewport.addEventListener("keydown", handleViewportKeydown);
+window.addEventListener("pointerup", handleGlobalPointerUp);
+window.addEventListener("pointercancel", handleGlobalPointerUp);
+window.addEventListener("blur", handleGlobalPointerUp);
 dom.btnToggleStream.addEventListener("click", handleToggleStream);
 dom.btnJumpLatest.addEventListener("click", handleJumpToLatest);
 dom.searchInput.addEventListener("input", applySearch);

@@ -209,18 +209,10 @@ On each `render()`, `spacerEl.style.height` is set to `totalHeight`, `windowEl.s
 
 > *"While 25 new logs are coming in every second, how does your code know the difference between me scrolling up and your own auto-scroll? Also, how does 'Next Match' figure out the exact scrollTop when a level filter is turned on?"*
 
-Before any code-driven scroll (`auto-scroll`, `Jump to Latest`, or `Prev`/`Next Match`), `setProgrammaticScroll()` records `isProgrammaticScroll = true` and the exact `programmaticTargetTop`, so `handleViewportScroll()` consumes and ignores that scroll event without relying on fragile timeouts — any other scroll event updates `isPinnedToBottom` from `maxScroll - currentTop <= 28`. For **Next Match**, `searchController` stores match positions as **indices inside `filteredIndices`** (the active severity-filtered list, not the raw 50,000-log array), so `getScrollTopForFilteredIndex()` computes the exact offset with the current `effectiveRowHeight`.
+Before any code-driven scroll (`auto-scroll`, `Jump to Latest`, resize, or `Prev`/`Next Match`), `setProgrammaticScroll()` sets `isProgrammaticScroll = true` and `programmaticTargetTop`, while genuine user intent (`wheel`, `touch`, scrollbar `pointerdown`, and `ArrowUp`/`PageUp`/`Home` keys) is tracked separately — so spacer growth, zoom rounding, and auto-follow never falsely unpin `isPinnedToBottom`. For **Next Match**, `searchController` stores match positions as **indices inside `filteredIndices`** (the active severity-filtered list, not the raw 50,000-log array), so `getScrollTopForFilteredIndex()` computes the exact offset with the current `effectiveRowHeight`.
 
 ```js
-// js/app.js — programmatic vs. user scroll
-function setProgrammaticScroll(targetTop) {
-  const maxScroll = virtualizer.getMaxScrollTop();
-  const clamped = Math.min(maxScroll, Math.max(0, Math.round(targetTop)));
-  isProgrammaticScroll = true;
-  programmaticTargetTop = clamped;
-  dom.viewport.scrollTop = clamped;
-}
-
+// js/app.js — user scroll intent tracked separately from programmatic scrolls
 function handleViewportScroll() {
   const currentTop = dom.viewport.scrollTop;
   if (isProgrammaticScroll) {
@@ -229,16 +221,20 @@ function handleViewportScroll() {
       Math.abs(currentTop - programmaticTargetTop) <= PROGRAMMATIC_SCROLL_EPSILON_PX;
     isProgrammaticScroll = false;
     programmaticTargetTop = null;
-    if (matchesTarget) {
+    if (matchesTarget && !userScrollIntent && !isUserPointerScrolling) {
       scheduleRender();
       return;
     }
   }
 
-  const distanceFromBottom = virtualizer.getMaxScrollTop() - currentTop;
-  const nextPinned = distanceFromBottom <= BOTTOM_PIN_THRESHOLD_PX;
-  if (nextPinned !== isPinnedToBottom) {
-    isPinnedToBottom = nextPinned;
+  const nearBottom = virtualizer.getMaxScrollTop() - currentTop <= BOTTOM_PIN_THRESHOLD_PX;
+  // Only genuine user interaction may pause auto-scroll.
+  if (userScrollIntent || isUserPointerScrolling) {
+    isPinnedToBottom = nearBottom;
+    updateAutoScrollUi();
+    if (!isUserPointerScrolling) userScrollIntent = false;
+  } else if (nearBottom && !isPinnedToBottom) {
+    isPinnedToBottom = true;
     updateAutoScrollUi();
   }
   scheduleRender();
