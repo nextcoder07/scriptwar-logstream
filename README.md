@@ -122,8 +122,8 @@ A high-performance browser log inspector built with pure Vanilla HTML5, CSS3, ES
   </tr>
   <tr>
     <td colspan="2" align="center">
-      <img src="./assets/screenshots/05-regex-error.jpg" alt="Regex mode displaying inline validation error for invalid pattern [unclosed" width="75%">
-      <br><sub><b>5. Regex Error Handling (Optional)</b> — Safe inline error banner for invalid pattern <code>[unclosed</code></sub>
+      <img src="./assets/screenshots/05-regex-error.jpg" alt="Regex mode displaying inline validation error for invalid pattern [shoutout" width="75%">
+      <br><sub><b>5. Regex Error Handling (Optional)</b> — Safe inline error banner for invalid pattern <code>[shoutout</code></sub>
     </td>
   </tr>
 </table>
