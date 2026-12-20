@@ -242,7 +242,7 @@ function handleViewportWheel(event) {
   if (event.deltaY < 0) {
     userScrollDirection = "up";
     pauseAutoScrollForUser();
-  } else if (event.deltaY > 0) {
+  } else if (event.deltaY > 0 && !isPinnedToBottom) {
     userScrollDirection = "down";
   }
 }
